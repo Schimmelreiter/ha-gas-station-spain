@@ -109,6 +109,13 @@ class PriceHub:
             name: value for name in _FIELDS if isinstance(value := getattr(station, name, None), (str, int, float))
         }
 
+    async def stored_station(self, station_id: int) -> GasStation | None:
+        """Station data from the store only, without asking the website."""
+        await self._load()
+        if (stored := self._stations.get(str(station_id))) is None:
+            return None
+        return GasStation(**{name: stored.get(name) for name in _FIELDS})
+
     async def station(self, station_id: int) -> GasStation:
         """Station data, from the store or asked for once."""
         await self._load()

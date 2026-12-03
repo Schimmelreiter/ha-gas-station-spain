@@ -65,12 +65,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_e
 
     coordinator = GasStationCoordinator(hass=hass, gas_station_id=gas_station_id, product_id=product_id)
 
-    # Intentar la primera actualización pero no fallar si hay error
-    try:
-        await coordinator.async_config_entry_first_refresh()
-    except Exception as err:  # pylint: disable=W0718
-        _LOGGER.warning("Could not fetch initial data for station=%s: %s. Will use restored state if available.", gas_station_id, err)
-
     sensor = GasStationSensor(
         entry.title,
         entry.unique_id,
@@ -80,6 +74,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_e
         coordinator,
     )
     async_add_entities([sensor])
+    # The sensor starts with its restored state; the setup never waits for
+    # the website, which can take long to answer while it is unstable.
+    entry.async_create_background_task(hass, coordinator.async_refresh(), f"{DOMAIN} station {gas_station_id}")
 
 
 class GasStationCoordinator(DataUpdateCoordinator):
@@ -117,6 +114,15 @@ class GasStationCoordinator(DataUpdateCoordinator):
         try:
             prices = await self._hub.prices(self._gas_station_id)
             self._price = prices.get(self._product_id, self._price)
+            if self._address is None:
+                try:
+                    gas_station = await self._hub.station(self._gas_station_id)
+                except Exception as err:  # pylint: disable=W0718  # address and location follow later
+                    _LOGGER.debug("No station data for station=%s yet: %s", self._gas_station_id, err)
+                else:
+                    self._address = gas_station.address
+                    self._latitude = gas_station.latitude
+                    self._longitude = gas_station.longitude
             _LOGGER.debug("Updated station=%s and product=%s with original price=%s", self._gas_station_id, self._product_id, self._price)
             self.update_interval = timedelta(hours=UPDATE_INTERVAL)
             if self._server_unavailable:
@@ -230,7 +236,12 @@ class GasStationSensor(CoordinatorEntity, SensorEntity, RestoreEntity):
 
 
 async def _async_setup_stations(hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback) -> None:
-    """One device per station, one sensor per product the station sells."""
+    """One device per station, one sensor per product the station sells.
+
+    Products already in the entity registry get their sensors at once; new
+    products are added when the prices show them. The setup never waits for
+    the website.
+    """
     registry = er.async_get(hass)
     registered: dict[str, set[int]] = {}
     for entity in er.async_entries_for_config_entry(registry, entry.entry_id):
@@ -238,19 +249,28 @@ async def _async_setup_stations(hass: HomeAssistant, entry: ConfigEntry, async_a
         if product_id.isdigit():
             registered.setdefault(station_id, set()).add(int(product_id))
     products = {p.id: p for p in gss.get_products()}
-    sensors = []
+    hub = get_hub(hass)
+    created: set[tuple[int, int]] = set()
+
+    @callback
+    def add_sensors(coordinator: StationCoordinator) -> None:
+        station_id = coordinator.gas_station_id
+        prices = (coordinator.data or {}).get("prices", {})
+        new = [
+            StationProductSensor(entry, coordinator, products[product_id])
+            for product_id in sorted(set(prices) | registered.get(str(station_id), set()))
+            if product_id in products and (station_id, product_id) not in created
+        ]
+        created.update((station_id, sensor.product_id) for sensor in new)
+        if new:
+            async_add_entities(new)
+
     for station_id in entry.data[CONF_STATIONS]:
         coordinator = StationCoordinator(hass, entry, int(station_id))
-        try:
-            await coordinator.async_config_entry_first_refresh()
-        except ConfigEntryNotReady as err:
-            # Keep the products already known, prices follow with the next update
-            _LOGGER.warning("Could not fetch initial data for station=%s: %s", station_id, err)
-        prices = (coordinator.data or {}).get("prices", {})
-        for product_id in sorted(set(prices) | registered.get(str(station_id), set())):
-            if product_id in products:
-                sensors.append(StationProductSensor(entry, coordinator, products[product_id]))
-    async_add_entities(sensors)
+        coordinator.station = await hub.stored_station(int(station_id))
+        add_sensors(coordinator)
+        entry.async_on_unload(coordinator.async_add_listener(lambda c=coordinator: add_sensors(c)))
+        entry.async_create_background_task(hass, coordinator.async_refresh(), f"{DOMAIN} station {station_id}")
 
 
 class StationCoordinator(DataUpdateCoordinator):
@@ -305,13 +325,18 @@ class StationProductSensor(GasStationSensor):
             coordinator,
         )
         self._product_id = product.id
+        self.product_id = product.id
         station = coordinator.station
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, str(coordinator.gas_station_id))},
-            name=f"{station.marquee} {format_address(station.address)}" if station else str(coordinator.gas_station_id),
-            manufacturer=station.marquee if station else None,
-            entry_type=DeviceEntryType.SERVICE,
-        )
+        if station is None:
+            # station data not known yet: keep what the device registry has
+            self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, str(coordinator.gas_station_id))})
+        else:
+            self._attr_device_info = DeviceInfo(
+                identifiers={(DOMAIN, str(coordinator.gas_station_id))},
+                name=f"{station.marquee} {format_address(station.address)}",
+                manufacturer=station.marquee,
+                entry_type=DeviceEntryType.SERVICE,
+            )
 
     def _apply(self, data: Mapping[str, Any]) -> None:
         station = self.coordinator.station

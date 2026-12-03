@@ -16,6 +16,8 @@ from custom_components.gas_station_spain.const import (
     CONF_SHOW_IN_MAP,
 )
 
+from gas_station_spain_api import GasStationServerUnavailableException
+
 pytest_plugins = "pytest_homeassistant_custom_component"  # pylint: disable=invalid-name
 
 
@@ -31,6 +33,12 @@ def no_gather_wait():
     with (
         patch("custom_components.gas_station_spain.prices.GATHER_SECONDS", 0),
         patch("custom_components.gas_station_spain.prices.RETRY_SECONDS", 0),
+        # no station data unless a test provides it: never ask the real website
+        patch(
+            "gas_station_spain_api.get_gas_station",
+            AsyncMock(side_effect=GasStationServerUnavailableException(503)),
+        ),
+        patch("gas_station_spain_api.get_gas_stations", AsyncMock(return_value=[])),
     ):
         yield
 

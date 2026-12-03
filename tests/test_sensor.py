@@ -2,10 +2,13 @@
 
 # pylint: disable=protected-access,redefined-outer-name,unused-argument
 
+import asyncio
+
 import pytest
 from gas_station_spain_api.exceptions import GasStationServerUnavailableException
 from unittest.mock import MagicMock, patch
 
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CURRENCY_EURO, STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant, State
 from pytest_homeassistant_custom_component.common import MockConfigEntry
@@ -38,6 +41,7 @@ async def test_async_setup_entry(
     async_add_entities = MagicMock()
 
     await async_setup_entry(hass, entry, async_add_entities)
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     assert async_add_entities.called
     assert len(async_add_entities.call_args[0][0]) == 1
@@ -678,7 +682,30 @@ async def test_setup_entry_with_api_error(
     ):
         # El setup debe completarse sin error
         await async_setup_entry(hass, entry, async_add_entities)
+        await hass.async_block_till_done(wait_background_tasks=True)
 
     # El sensor debe crearse aunque la API haya fallado
     assert async_add_entities.called
     assert len(async_add_entities.call_args[0][0]) == 1
+
+
+async def test_setup_does_not_wait_for_the_website(
+    hass: HomeAssistant,
+    mock_config_entry_data: dict,
+) -> None:
+    """A website that takes long to answer must not block the setup (it timed out at startup)."""
+    entry = MockConfigEntry(version=2, domain=DOMAIN, title="Gasolina 95 E5, Repsol", data=mock_config_entry_data, unique_id="1-1234")
+    entry.add_to_hass(hass)
+    answer = asyncio.Event()
+
+    async def slow_price(**_kwargs):
+        await answer.wait()
+        return 1.459
+
+    with patch("custom_components.gas_station_spain.sensor.gss.get_price", side_effect=slow_price):
+        try:
+            await asyncio.wait_for(hass.config_entries.async_setup(entry.entry_id), timeout=2)
+        finally:
+            answer.set()
+        await hass.async_block_till_done(wait_background_tasks=True)
+    assert entry.state is ConfigEntryState.LOADED
