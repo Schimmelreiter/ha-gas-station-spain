@@ -77,5 +77,11 @@
         }
       }
     }
+  },
+  "issues": {
+    "station_closed": {
+      "title": "Gas station {station} may have closed",
+      "description": "The fuel prices website no longer lists {station}. If it has closed, remove its entry under Settings > Devices & services > Gasolineras de España. This issue disappears if the station is listed again."
+    }
   }
 }

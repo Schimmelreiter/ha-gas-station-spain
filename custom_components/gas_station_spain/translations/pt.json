@@ -77,5 +77,11 @@
         }
       }
     }
+  },
+  "issues": {
+    "station_closed": {
+      "title": "O posto {station} pode ter fechado",
+      "description": "O site dos preços dos combustíveis já não mostra {station}. Se fechou, remova a sua entrada em Definições > Dispositivos e serviços > Gasolineras de España. Este aviso desaparece se o posto voltar a aparecer."
+    }
   }
 }

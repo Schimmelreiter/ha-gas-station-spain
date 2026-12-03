@@ -77,5 +77,11 @@
         }
       }
     }
+  },
+  "issues": {
+    "station_closed": {
+      "title": "Tankstelle {station} hat eventuell geschlossen",
+      "description": "Die Website mit den Kraftstoffpreisen führt {station} nicht mehr. Falls sie geschlossen hat, entferne ihren Eintrag unter Einstellungen > Geräte & Dienste > Gasolineras de España. Diese Meldung verschwindet, wenn die Tankstelle wieder geführt wird."
+    }
   }
 }

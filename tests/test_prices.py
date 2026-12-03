@@ -3,6 +3,7 @@
 # pylint: disable=protected-access
 
 import asyncio
+from dataclasses import replace
 from datetime import timedelta
 from unittest.mock import AsyncMock, patch
 
@@ -45,6 +46,10 @@ def api():
             AsyncMock(side_effect=lambda station_id: {1: 1.5, 3: 1.6, 4: 1.7, 5: 1.8}),
         ) as prices,
         patch("custom_components.gas_station_spain.prices.gss.get_price", AsyncMock(return_value=1.7)) as price,
+        patch(
+            "custom_components.gas_station_spain.prices.gss.get_gas_stations",
+            AsyncMock(side_effect=lambda province_id: [_station(s) for s in GIRONA]),
+        ),
     ):
         yield {"station": station, "by_province": by_province, "prices": prices, "price": price}
 
@@ -163,3 +168,42 @@ async def test_what_was_read_is_kept_when_another_request_fails(hass: HomeAssist
     # a failed station is not answered from the cache, the next call asks again
     api["by_province"].side_effect = lambda province, product: {s: 1.6 for s in GIRONA}
     assert await hub.prices(7) == {1: 1.6}
+
+
+async def _round(hass: HomeAssistant, hub: PriceHub, when) -> None:
+    """One price round at the given time."""
+    hub._fetched = None
+    with patch("custom_components.gas_station_spain.prices.dt_util.utcnow", return_value=when):
+        await _ask_all(hub, GIRONA)
+
+
+async def test_station_data_is_checked_weekly_and_closed_stations_reported(hass: HomeAssistant, api) -> None:
+    from homeassistant.helpers import issue_registry as ir  # pylint: disable=import-outside-toplevel
+
+    listed = [_station(s) for s in GIRONA if s != 7]  # station 7 is gone
+    listed[0] = replace(listed[0], address="CALLE NUEVA 1")
+    with patch("custom_components.gas_station_spain.prices.gss.get_gas_stations", AsyncMock(return_value=listed)) as station_list:
+        hub = PriceHub(hass)
+        for s in GIRONA:
+            hub.want(s, 4)
+        start = dt_util.utcnow()
+        await _round(hass, hub, start)
+        assert station_list.await_count == 1 and station_list.await_args.kwargs == {"province_id": 17}
+        assert (await hub.station(1)).address == "CALLE NUEVA 1"  # refreshed from the list
+        registry = ir.async_get(hass)
+        assert registry.async_get_issue("gas_station_spain", "station_closed_7") is None  # missing once only
+
+        await _round(hass, hub, start + timedelta(hours=2))  # within the day: no new check
+        assert station_list.await_count == 1
+        await _round(hass, hub, start + timedelta(days=1, hours=1))  # missing again a day later
+        assert station_list.await_count == 2
+        issue = registry.async_get_issue("gas_station_spain", "station_closed_7")
+        assert issue is not None and issue.translation_placeholders["station"] == "Repsol Calle 7"
+
+        await _round(hass, hub, start + timedelta(days=3))  # next check only after a week
+        assert station_list.await_count == 2
+
+        station_list.return_value = [_station(s) for s in GIRONA]  # listed again
+        await _round(hass, hub, start + timedelta(days=9))
+        assert station_list.await_count == 3
+        assert registry.async_get_issue("gas_station_spain", "station_closed_7") is None

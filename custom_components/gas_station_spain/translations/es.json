@@ -76,5 +76,11 @@
         }
       }
     }
+  },
+  "issues": {
+    "station_closed": {
+      "title": "La gasolinera {station} puede haber cerrado",
+      "description": "La web de precios de combustible ya no muestra {station}. Si ha cerrado, elimina su entrada en Ajustes > Dispositivos y servicios > Gasolineras de España. Este aviso desaparece si la gasolinera vuelve a aparecer."
+    }
   }
 }
