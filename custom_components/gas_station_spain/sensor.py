@@ -42,9 +42,12 @@ from .const import (
     CONF_STATIONS,
     DOMAIN,
 )
+from .prices import get_hub
 from .search import format_address
 
 _LOGGER = logging.getLogger(__name__)
+# While the website is down, ask again after this many minutes
+RETRY_MINUTES = 15
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback) -> None:
@@ -96,10 +99,12 @@ class GasStationCoordinator(DataUpdateCoordinator):
         self._gas_station_id = gas_station_id
         self._product_id = product_id
         self._server_unavailable = False
+        self._hub = get_hub(hass)
+        self._hub.want(gas_station_id, product_id)
 
     async def async_config_entry_first_refresh(self) -> None:
         try:
-            gas_station = await gss.get_gas_station(self._gas_station_id)
+            gas_station = await self._hub.station(self._gas_station_id)
             self._address = gas_station.address
             self._latitude = gas_station.latitude
             self._longitude = gas_station.longitude
@@ -110,8 +115,10 @@ class GasStationCoordinator(DataUpdateCoordinator):
 
     async def _async_update_data(self):
         try:
-            self._price = await gss.get_price(station_id=self._gas_station_id, product_id=self._product_id)
+            prices = await self._hub.prices(self._gas_station_id)
+            self._price = prices.get(self._product_id, self._price)
             _LOGGER.debug("Updated station=%s and product=%s with original price=%s", self._gas_station_id, self._product_id, self._price)
+            self.update_interval = timedelta(hours=UPDATE_INTERVAL)
             if self._server_unavailable:
                 self._server_unavailable = False
                 _LOGGER.info("Prices of station=%s are available again", self._gas_station_id)
@@ -123,6 +130,7 @@ class GasStationCoordinator(DataUpdateCoordinator):
                 _LOGGER.warning("Prices of station=%s not available, keeping the last price: %s", self._gas_station_id, err)
             else:
                 _LOGGER.debug("Prices of station=%s still not available: %s", self._gas_station_id, err)
+            self.update_interval = timedelta(minutes=RETRY_MINUTES)
         except Exception:  # pylint: disable=W0718
             _LOGGER.exception("Updated station=%s and product=%s", self._gas_station_id, self._product_id)
 
@@ -245,9 +253,6 @@ async def _async_setup_stations(hass: HomeAssistant, entry: ConfigEntry, async_a
     async_add_entities(sensors)
 
 
-RETRY_MINUTES = 15
-
-
 class StationCoordinator(DataUpdateCoordinator):
     """All prices of one station."""
 
@@ -262,12 +267,14 @@ class StationCoordinator(DataUpdateCoordinator):
         self.gas_station_id = gas_station_id
         self.station: GasStation | None = None
         self._server_unavailable = False
+        self._hub = get_hub(hass)
+        self._hub.want(gas_station_id)
 
     async def _async_update_data(self):
         try:
             if self.station is None:
-                self.station = await gss.get_gas_station(self.gas_station_id)
-            prices = await gss.get_prices(self.gas_station_id)
+                self.station = await self._hub.station(self.gas_station_id)
+            prices = await self._hub.prices(self.gas_station_id)
         except (GasStationServerUnavailableException, aiohttp.ClientError, TimeoutError) as err:
             # The website is down now and then (often at night): keep the last
             # prices, log it once and try again sooner than usual.

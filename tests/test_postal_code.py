@@ -16,6 +16,7 @@ from custom_components.gas_station_spain.const import (
     CONF_STATIONS,
     DOMAIN,
 )
+from custom_components.gas_station_spain.prices import get_hub
 from custom_components.gas_station_spain.sensor import StationProductSensor
 from gas_station_spain_api.exceptions import GasStationServerUnavailableException
 from gas_station_spain_api.gas_station import GasStation
@@ -263,6 +264,7 @@ async def test_unavailable_website_keeps_prices_and_retries_sooner(hass: HomeAss
         assert float(state.state) == pytest.approx(1.769)
 
         prices.side_effect = GasStationServerUnavailableException(503)
+        get_hub(hass)._fetched = None  # pylint: disable=protected-access  # the next round, not the same
         coordinators = [e.coordinator for e in hass.data["entity_components"]["sensor"].entities if isinstance(e, StationProductSensor)]
         await coordinators[0].async_refresh()
         await coordinators[0].async_refresh()

@@ -25,6 +25,16 @@ def auto_enable_custom_integrations(enable_custom_integrations):
     yield
 
 
+@pytest.fixture(autouse=True)
+def no_gather_wait():
+    """Answer price requests at once instead of collecting them for a few seconds."""
+    with (
+        patch("custom_components.gas_station_spain.prices.GATHER_SECONDS", 0),
+        patch("custom_components.gas_station_spain.prices.RETRY_SECONDS", 0),
+    ):
+        yield
+
+
 @pytest.fixture
 def mock_config_entry_data():
     """Return common config entry data."""
