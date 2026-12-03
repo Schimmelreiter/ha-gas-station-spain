@@ -2,6 +2,8 @@
 
 # pylint: disable=protected-access,redefined-outer-name,unused-argument
 
+import pytest
+from gas_station_spain_api.exceptions import GasStationServerUnavailableException
 from unittest.mock import MagicMock, patch
 
 from homeassistant.const import CURRENCY_EURO, STATE_UNAVAILABLE, STATE_UNKNOWN
@@ -118,6 +120,40 @@ async def test_coordinator_update_data_exception(
         # Should return data even if price fetch fails
         assert data["address"] == "Calle Ejemplo 123"
         assert data["price"] is None
+
+
+async def test_coordinator_server_unavailable_logged_once(
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """An unavailable website keeps the last price and is logged once, without a traceback."""
+    coordinator = GasStationCoordinator(
+        hass=hass,
+        gas_station_id=1234,
+        product_id=1,
+    )
+    coordinator._price = 1.459
+
+    with patch(
+        "custom_components.gas_station_spain.sensor.gss.get_price",
+        side_effect=GasStationServerUnavailableException(503),
+    ):
+        first = await coordinator._async_update_data()
+        second = await coordinator._async_update_data()
+
+    assert first["price"] == second["price"] == 1.459
+    warnings = [r for r in caplog.records if r.levelname == "WARNING" and "not available" in r.message]
+    assert len(warnings) == 1
+    assert not [r for r in caplog.records if r.levelname == "ERROR"]
+    assert all(r.exc_info is None for r in warnings)
+
+    with patch(
+        "custom_components.gas_station_spain.sensor.gss.get_price",
+        return_value=1.5,
+    ):
+        data = await coordinator._async_update_data()
+    assert data["price"] == 1.5
+    assert "available again" in caplog.text
 
 
 async def test_sensor_init(hass: HomeAssistant) -> None:

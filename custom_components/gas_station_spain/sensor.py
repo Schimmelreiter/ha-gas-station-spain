@@ -94,6 +94,7 @@ class GasStationCoordinator(DataUpdateCoordinator):
         self._longitude = None
         self._gas_station_id = gas_station_id
         self._product_id = product_id
+        self._server_unavailable = False
 
     async def async_config_entry_first_refresh(self) -> None:
         try:
@@ -110,6 +111,17 @@ class GasStationCoordinator(DataUpdateCoordinator):
         try:
             self._price = await gss.get_price(station_id=self._gas_station_id, product_id=self._product_id)
             _LOGGER.debug("Updated station=%s and product=%s with original price=%s", self._gas_station_id, self._product_id, self._price)
+            if self._server_unavailable:
+                self._server_unavailable = False
+                _LOGGER.info("Prices of station=%s are available again", self._gas_station_id)
+        except (GasStationServerUnavailableException, aiohttp.ClientError, TimeoutError) as err:
+            # The website is down now and then (often at night): keep the last
+            # price and log it once, without a traceback, until it is back.
+            if not self._server_unavailable:
+                self._server_unavailable = True
+                _LOGGER.warning("Prices of station=%s not available, keeping the last price: %s", self._gas_station_id, err)
+            else:
+                _LOGGER.debug("Prices of station=%s still not available: %s", self._gas_station_id, err)
         except Exception:  # pylint: disable=W0718
             _LOGGER.exception("Updated station=%s and product=%s", self._gas_station_id, self._product_id)
 
