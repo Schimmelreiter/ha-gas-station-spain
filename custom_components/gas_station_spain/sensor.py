@@ -22,8 +22,7 @@ from homeassistant.components.sensor import (
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.exceptions import ConfigEntryNotReady
-from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
@@ -294,6 +293,7 @@ class StationCoordinator(DataUpdateCoordinator):
         try:
             if self.station is None:
                 self.station = await self._hub.station(self.gas_station_id)
+                self._name_device()
             prices = await self._hub.prices(self.gas_station_id)
         except (GasStationServerUnavailableException, aiohttp.ClientError, TimeoutError) as err:
             # The website is down now and then (often at night): keep the last
@@ -308,6 +308,20 @@ class StationCoordinator(DataUpdateCoordinator):
             _LOGGER.info("Prices of station=%s are available again", self.gas_station_id)
         self.update_interval = timedelta(hours=UPDATE_INTERVAL)
         return {"prices": prices}
+
+
+    @callback
+    def _name_device(self) -> None:
+        """Name the device once the station data is known (it was set up without)."""
+        registry = dr.async_get(self.hass)
+        identifier = (DOMAIN, str(self.gas_station_id))
+        if hasattr(registry, "async_get_device_by_identifier"):
+            device = registry.async_get_device_by_identifier(identifier, self.config_entry.entry_id)
+        else:  # before Home Assistant 2026.12
+            device = registry.async_get_device(identifiers={identifier})
+        name = f"{self.station.marquee} {format_address(self.station.address)}"
+        if device is not None and device.name_by_user is None and device.name != name:
+            registry.async_update_device(device.id, name=name, manufacturer=self.station.marquee)
 
 
 class StationProductSensor(GasStationSensor):

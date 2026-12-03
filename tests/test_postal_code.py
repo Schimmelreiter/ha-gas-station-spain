@@ -291,3 +291,19 @@ async def test_unavailable_website_keeps_prices_and_retries_sooner(hass: HomeAss
 )
 def test_format_address(raw, formatted):
     assert search.format_address(raw) == formatted
+
+
+async def test_device_gets_its_name_when_station_data_arrives_later(hass: HomeAssistant):
+    """Set up without station data (website down): the device is named once the data arrives."""
+    entry = _entry(hass)
+    device = dr.async_get(hass).async_get_or_create(
+        config_entry_id=entry.entry_id, identifiers={(DOMAIN, "1")}, name="1"
+    )
+    er.async_get(hass).async_get_or_create("sensor", DOMAIN, "1_4", config_entry=entry, device_id=device.id)
+    with (
+        patch("custom_components.gas_station_spain.sensor.gss.get_gas_station", AsyncMock(return_value=BASE)),
+        patch("custom_components.gas_station_spain.sensor.gss.get_prices", AsyncMock(return_value={4: 1.869})),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done(wait_background_tasks=True)
+    assert dr.async_get(hass).async_get(device.id).name == "Repsol Calle A 1"
